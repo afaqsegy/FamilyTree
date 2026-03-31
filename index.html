@@ -1,0 +1,747 @@
+<!DOCTYPE html>
+<html lang="ar">
+<head>
+    <meta charset="UTF-8">
+    <title>نظام شجرة العائلة المتطور</title>
+    <script src="https://balkan.app/js/FamilyTree.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js"></script>
+    <style>
+        :root {
+            --primary: #0062ff; --success: #28a745; --warning: #ffc107; --danger: #dc3545;
+            /* 6- جعل حجم الخط 20 في جميع الحقول والازرار */
+            --font-size: 20px;
+        }
+        body { margin: 0; font-family: 'Segoe UI', Arial; direction: rtl; background: #f0f2f5; overflow: hidden; font-size: var(--font-size); }
+        .container { display: flex; height: 100vh; position: relative; }
+
+        .sidebar {
+            width: 420px; background: white; padding: 20px; box-shadow: 5px 0 15px rgba(0,0,0,0.1);
+            overflow-y: auto; transition: 0.4s; z-index: 10; font-weight: bold;
+        }
+        /* 5- اخفاء واظهار الشاشة (الشريط الجانبي) */
+        .sidebar.hidden { margin-right: -420px; }
+
+        #toggleBtn {
+            position: absolute; right: 420px; top: 20px; background: var(--primary);
+            color: white; border: none; padding: 10px 15px; cursor: pointer;
+            border-radius: 8px 0 0 8px; z-index: 100; font-size: 22px; transition: 0.4s;
+        }
+        .sidebar.hidden + #toggleBtn { right: 0; border-radius: 0 8px 8px 0; }
+
+        label { display: block; margin: 12px 0 5px; font-size: var(--font-size); }
+        input, select {
+            width: 100%; padding: 12px; border: 2px solid #ddd; border-radius: 8px;
+            font-size: var(--font-size); font-weight: bold; box-sizing: border-box;
+        }
+
+        .btn-group { display: flex; flex-direction: column; gap: 10px; margin-top: 20px; }
+        .btn { padding: 15px; border: none; border-radius: 8px; color: white; cursor: pointer; font-weight: bold; font-size: var(--font-size); transition: 0.3s; }
+        /* 1- ابقاء جميع الازرار بنفس الترتيب و الالوان */
+        .btn-new { background: var(--success); }
+        .btn-clone { background: #e67e22; }
+        .btn-save { background: var(--primary); }
+        .btn-layout { background: #34495e; } 
+        .btn-family { background: #9b59b6; }
+        .btn-delete { background: var(--danger); }
+        .btn-refresh { background: #6c757d; }
+
+        .tree-area { flex: 1; background: #eef1f4; position: relative; }
+
+        /* 7- ابقاء الشاشة المنبثقة الصغيرة في اعلى يسار الشاشة */
+        #infoPopup {
+            position: absolute; top: 20px; left: 20px; width: 15vw; min-width: 250px;
+            background: white; padding: 15px; border-radius: 12px;
+            box-shadow: 0 8px 20px rgba(0,0,0,0.2); display: none; z-index: 1000;
+            text-align: right; font-size: 16px; border: 1px solid #ddd; line-height: 1.8;
+        }
+
+        /* 8- و 14- تكبير الخط في خانة البحث ليصبح بحجم 20 */
+        .bft-search-container input, .bft-search-results { font-size: 20px !important; font-weight: bold !important; }
+        .bft-search-container { height: 50px !important; }
+        
+        #familyTable { width: 100%; border-collapse: collapse; margin-top: 15px; }
+        #familyTable th, #familyTable td { border: 1px solid #ddd; padding: 8px; text-align: center; font-size: 16px; }
+        #familyTable input { padding: 8px; font-size: 16px; width: 100%; box-sizing: border-box; }
+        
+        .fam-inputs-row { display: flex; gap: 10px; margin-bottom: 20px; flex-wrap: wrap; }
+        .fam-inputs-row input { flex: 1; min-width: 150px; font-size: 18px; padding: 10px; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div class="sidebar" id="sidebar">
+        <h2 style="text-align: center; color: var(--primary);">إدارة الشجرة</h2>
+        <input type="hidden" id="personId">
+        
+        <label>الاسم الأول</label>
+        <input type="text" id="firstName" oninput="updateFullName()">
+
+        <label>الاسم الكامل</label>
+        <input type="text" id="fullName" readonly style="background-color: #e9ecef;">
+
+        <label>الجنس</label>
+        <select id="gender">
+            <option value="">اختر الجنس</option>
+            <option value="ذكر">ذكر</option>
+            <option value="انثى">أنثى</option>
+        </select>
+
+        <label>العائلة</label>
+        <input list="familyList" id="familyId" placeholder="ابحث عن العائلة...">
+        <datalist id="familyList"></datalist>
+
+        <label>الأب</label>
+        <input list="fatherList" id="fatherId" placeholder="ابحث عن الأب..." onchange="updateFullName()">
+        <datalist id="fatherList"></datalist>
+
+        <label>الأم</label>
+        <input list="motherList" id="motherId" placeholder="ابحث عن الأم...">
+        <datalist id="motherList"></datalist>
+
+        <label>الزوج / الزوجة</label>
+        <input list="spouseList" id="spouseId" placeholder="ابحث عن الزوج/ة...">
+        <datalist id="spouseList"></datalist>
+
+        <div class="btn-group">
+            <button class="btn btn-new" onclick="prepareNew(false)">➕ إضافة شخص جديد</button>
+            <button class="btn btn-clone" onclick="prepareNew(true)">👯 نسخ السجل (للإخوة)</button>
+            <button class="btn btn-save" onclick="handleSave()">💾 حفظ البيانات</button>
+            <button class="btn btn-layout" onclick="toggleLayout()">↔️↕️ تبديل شكل العرض</button>
+            <button class="btn btn-family" onclick="openFamilyModal()">🏰 إدارة العائلات</button>
+            <button class="btn btn-delete" onclick="handleDelete()">🗑 حذف الشخص</button>
+            <button class="btn btn-refresh" onclick="loadAll()">🔄 ريفريش الشجرة</button>
+        </div>
+    </div>
+
+    <button id="toggleBtn" onclick="toggleSidebar()">◀</button>
+    <div id="tree" class="tree-area"></div>
+</div>
+
+<div id="familyModal" class="modal" style="display:none; position:fixed; z-index:2000; left:0; top:0; width:100%; height:100%; background:rgba(0,0,0,0.6);">
+    <div style="background:white; margin:2% auto; padding:30px; border-radius:15px; width:95%; max-width: 1300px; max-height: 90vh; overflow-y: auto;">
+        <h3 style="text-align:center;">إدارة العائلات</h3>
+        
+        <div class="fam-inputs-row">
+            <input type="text" id="fNameAr" placeholder="اسم العائلة (عربي)*">
+            <input type="text" id="fNameEn" placeholder="الاسم (إنجليزي)">
+            <input type="text" id="fOrigin" placeholder="بلد الأصل">
+            <input type="text" id="fVillage" placeholder="القرية">
+            <input type="text" id="fNotes" placeholder="ملاحظات">
+            <button class="btn btn-save" style="padding: 10px 30px;" onclick="saveNewFamily()">إضافة عائلة</button>
+        </div>
+        
+        <table id="familyTable">
+            <thead>
+                <tr>
+                    <th style="width:5%">م</th>
+                    <th style="width:15%">الاسم (عربي)</th>
+                    <th style="width:15%">الاسم (إنجليزي)</th>
+                    <th style="width:15%">البلد</th>
+                    <th style="width:15%">القرية</th>
+                    <th style="width:20%">ملاحظات</th>
+                    <th style="width:15%">إجراء</th>
+                </tr>
+            </thead>
+            <tbody id="familyTableBody"></tbody>
+        </table>
+
+        <div class="btn-group" style="margin-top:20px;">
+            <button class="btn btn-refresh" onclick="document.getElementById('familyModal').style.display='none'">إغلاق</button>
+        </div>
+    </div>
+</div>
+
+<div id="infoPopup">
+    <button onclick="this.parentElement.style.display='none'" style="float:left; border:none; background:none; cursor:pointer; font-size:22px; color:#555;">✖</button>
+    <div id="infoContent" style="margin-top: 10px;"></div>
+</div>
+
+<script>
+// إعدادات الاتصال بقاعدة البيانات
+const SUPABASE_URL = 'https://edboafdzdoeidfrwarkc.supabase.co';
+const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImVkYm9hZmR6ZG9laWRmcndhcmtjIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQ2Nzk1MTUsImV4cCI6MjA5MDI1NTUxNX0.sdEIty8B8Y5JPKkUxegARIRN_ka2EaOw9X71c5atCus';
+const _supabase = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+let familyChart, allPersons = [], allFamilies = [], allRelationships = [];
+let currentLayout = "mixed";
+let nodeToFocus = null; // متغير عام لحفظ الـ ID المطلوب عمل فوكس عليه
+let isIsolated = false; // متغير لمعرفة حالة دبل كليك
+
+// دالة إخفاء وإظهار الشريط الجانبي
+function toggleSidebar() {
+    const sb = document.getElementById('sidebar');
+    const btn = document.getElementById('toggleBtn');
+    sb.classList.toggle('hidden');
+    btn.innerText = sb.classList.contains('hidden') ? '▶' : '◀';
+}
+
+// دالة تحديث الاسم الكامل بناءً على الاسم الأول واسم الأب بشكل تلقائي
+function updateFullName() {
+    const fName = document.getElementById('firstName').value.trim();
+    const fatherFull = document.getElementById('fatherId').value.trim();
+    if (fName && fatherFull) {
+        document.getElementById('fullName').value = `${fName} ${fatherFull}`;
+    } else {
+        document.getElementById('fullName').value = fName;
+    }
+}
+
+// فتح شاشة العائلات
+function openFamilyModal() { 
+    document.getElementById('familyModal').style.display = 'block'; 
+    renderFamilyTable();
+}
+
+// دالة مساعدة لمطابقة أسماء الأعمدة في قاعدة البيانات
+function getFieldValue(obj, possibleKeys) {
+    if (!obj) return '';
+    for (let key in obj) {
+        if (possibleKeys.includes(key.toLowerCase())) return obj[key];
+    }
+    return '';
+}
+
+function buildFamilyPayload(ar, en, orig, vill, notes) {
+    let template = allFamilies.length > 0 ? allFamilies[0] : null;
+    let payload = {};
+    
+    const setKey = (possibleKeys, val) => {
+        if (template) {
+            let foundKey = Object.keys(template).find(k => possibleKeys.includes(k.toLowerCase()));
+            if (foundKey) { payload[foundKey] = val; return; }
+        }
+        payload[possibleKeys[0]] = val; 
+    };
+
+    setKey(['familyname_ar', 'name_ar', 'familynamear'], ar);
+    setKey(['familyname_en', 'name_en', 'familynameen'], en);
+    setKey(['country_of_origin', 'country', 'origin'], orig);
+    setKey(['village'], vill);
+    setKey(['notes', 'note'], notes);
+    
+    return payload;
+}
+
+// عرض بيانات جدول العائلات للسماح بالتعديل والحذف
+function renderFamilyTable() {
+    const tbody = document.getElementById('familyTableBody');
+    tbody.innerHTML = '';
+    allFamilies.forEach(f => {
+        const nameEn = getFieldValue(f, ['familyname_en', 'name_en', 'familynameen']);
+        const origin = getFieldValue(f, ['country_of_origin', 'country', 'origin']);
+        const village = getFieldValue(f, ['village']);
+        const notes = getFieldValue(f, ['notes', 'note']);
+        const nameAr = getFieldValue(f, ['familyname_ar', 'name_ar', 'familynamear']) || f.FamilyName_AR;
+
+        tbody.innerHTML += `
+            <tr>
+                <td>${f.FamilyID}</td>
+                <td><input type="text" id="famInpAr_${f.FamilyID}" value="${nameAr}"></td>
+                <td><input type="text" id="famInpEn_${f.FamilyID}" value="${nameEn}"></td>
+                <td><input type="text" id="famInpOrig_${f.FamilyID}" value="${origin}"></td>
+                <td><input type="text" id="famInpVill_${f.FamilyID}" value="${village}"></td>
+                <td><input type="text" id="famInpNotes_${f.FamilyID}" value="${notes}"></td>
+                <td>
+                    <button onclick="updateFam(${f.FamilyID})" style="cursor:pointer; background:none; border:none; color:var(--primary); font-weight:bold;">حفظ</button> | 
+                    <button onclick="deleteFam(${f.FamilyID})" style="cursor:pointer; background:none; border:none; color:var(--danger); font-weight:bold;">حذف</button>
+                </td>
+            </tr>
+        `;
+    });
+}
+
+// حفظ عائلة جديدة
+async function saveNewFamily() {
+    const nameAr = document.getElementById('fNameAr').value.trim();
+    const nameEn = document.getElementById('fNameEn').value.trim();
+    const origin = document.getElementById('fOrigin').value.trim();
+    const village = document.getElementById('fVillage').value.trim();
+    const notes = document.getElementById('fNotes').value.trim();
+
+    if (!nameAr) return alert("يرجى إدخال اسم العائلة (عربي) كحد أدنى للإضافة.");
+    
+    const payload = buildFamilyPayload(nameAr, nameEn, origin, village, notes);
+    const { error } = await _supabase.from('Families').insert([payload]);
+    
+    if (error) {
+        alert("خطأ في قاعدة البيانات أثناء الحفظ!\n" + error.message);
+        return;
+    }
+    
+    alert(`تم إضافة العائلة "${nameAr}" بجميع بياناتها بنجاح ✅`);
+    document.getElementById('fNameAr').value = '';
+    document.getElementById('fNameEn').value = '';
+    document.getElementById('fOrigin').value = '';
+    document.getElementById('fVillage').value = '';
+    document.getElementById('fNotes').value = '';
+    
+    await loadAll();
+    renderFamilyTable(); 
+}
+
+// تعديل عائلة موجودة
+async function updateFam(id) {
+    const newNameAr = document.getElementById(`famInpAr_${id}`).value.trim();
+    const newNameEn = document.getElementById(`famInpEn_${id}`).value.trim();
+    const newOrig = document.getElementById(`famInpOrig_${id}`).value.trim();
+    const newVill = document.getElementById(`famInpVill_${id}`).value.trim();
+    const newNotes = document.getElementById(`famInpNotes_${id}`).value.trim();
+
+    if (!newNameAr) return alert("الاسم العربي للعائلة لا يمكن أن يكون فارغاً.");
+    
+    const payload = buildFamilyPayload(newNameAr, newNameEn, newOrig, newVill, newNotes);
+    const { error } = await _supabase.from('Families').update(payload).eq('FamilyID', id);
+    
+    if (error) { alert("خطأ أثناء التعديل!\n" + error.message); return; }
+    
+    alert(`تم تعديل وحفظ بيانات العائلة "${newNameAr}" بنجاح ✅`);
+    await loadAll();
+    renderFamilyTable();
+}
+
+// حذف عائلة موجودة
+async function deleteFam(id) {
+    const nameAr = document.getElementById(`famInpAr_${id}`).value.trim();
+    if (confirm(`هل أنت متأكد من رغبتك في حذف عائلة "${nameAr}" نهائياً؟\nتحذير: سيؤدي هذا إلى مسح ارتباط هذه العائلة من جميع الأشخاص التابعين لها.`)) {
+        const { error } = await _supabase.from('Families').delete().eq('FamilyID', id);
+        if (error) { alert("خطأ أثناء الحذف: " + error.message); return; }
+        alert(`تم حذف عائلة "${nameAr}" نهائياً بنجاح ✅`);
+        await loadAll();
+        renderFamilyTable();
+    }
+}
+
+// تحميل كافة البيانات وتحديث الشجرة
+async function loadAll() {
+    const { data: fData } = await _supabase.from('Families').select('*');
+    const { data: pData } = await _supabase.from('Persons').select('*');
+    const { data: rData } = await _supabase.from('Relationships').select('*');
+    allPersons = pData || [];
+    allFamilies = fData || [];
+    allRelationships = rData || [];
+    updateDropdowns();
+    renderTree(allPersons, rData);
+}
+
+// تحديث القوائم المنسدلة بناءً على البيانات
+function updateDropdowns() {
+    const fList = document.getElementById('fatherList'), mList = document.getElementById('motherList'), sList = document.getElementById('spouseList'), famList = document.getElementById('familyList');
+    fList.innerHTML = mList.innerHTML = sList.innerHTML = famList.innerHTML = '';
+    
+    allFamilies.forEach(fa => {
+        const fNameAr = getFieldValue(fa, ['familyname_ar', 'name_ar']) || fa.FamilyName_AR;
+        famList.innerHTML += `<option value="${fNameAr}" data-id="${fa.FamilyID}">`
+    });
+    
+    allPersons.forEach(p => {
+        const opt = `<option value="${p.FullName_AR}" data-id="${p.PersonID}">`;
+        if (p.Gender === 'ذكر') fList.innerHTML += opt;
+        else if (p.Gender === 'انثى') mList.innerHTML += opt;
+        sList.innerHTML += opt;
+    });
+}
+
+// الحصول على المعرف الخاص من القائمة المنسدلة
+function getIdFromList(inputId, listId) {
+    const val = document.getElementById(inputId).value;
+    const opts = document.getElementById(listId).childNodes;
+    for (let i = 0; i < opts.length; i++) {
+        if (opts[i].value === val) return opts[i].getAttribute('data-id');
+    }
+    return null;
+}
+
+// رسم الشجرة وتكوين العقد (Nodes)
+function renderTree(pData, rData) {
+    // 16- اظهار اسم الام في النود اسفل الاسم الكامل
+    FamilyTree.templates.hugo.field_2 = '<text style="font-size: 14px; font-weight: bold;" fill="#757575" x="125" y="115" text-anchor="middle">{val}</text>';
+    
+    FamilyTree.templates.hugo.pointer = 
+        '<g style="cursor:pointer;" transform="matrix(1,0,0,1,220,15)">' +
+        '<circle cx="0" cy="0" r="14" fill="#ffc107"></circle>' +
+        '<text x="0" y="5" text-anchor="middle" fill="#000" style="font-size: 14px; font-weight:bold; cursor:pointer;" pointer-events="none">🔗</text>' +
+        '</g>';
+
+    const parentsMap = {};
+    const marriages = [];
+    
+    if (rData) {
+        rData.forEach(r => {
+            if (r.RelationType === 'اب') {
+                if (!parentsMap[r.PersonID_2]) parentsMap[r.PersonID_2] = {};
+                parentsMap[r.PersonID_2].fid = r.PersonID_1;
+            } else if (r.RelationType === 'ام') {
+                if (!parentsMap[r.PersonID_2]) parentsMap[r.PersonID_2] = {};
+                parentsMap[r.PersonID_2].mid = r.PersonID_1;
+            } else if (r.RelationType === 'زوج') {
+                const exists = marriages.find(m => (m.p1 == r.PersonID_1 && m.p2 == r.PersonID_2) || (m.p1 == r.PersonID_2 && m.p2 == r.PersonID_1));
+                if (!exists) marriages.push({ p1: r.PersonID_1, p2: r.PersonID_2 });
+            }
+        });
+    }
+
+    const baseNodes = {};
+    const nodeMapRaw = {};
+    pData.forEach(p => nodeMapRaw[p.PersonID] = p);
+
+    pData.forEach(p => {
+        let motherName = "مجهولة";
+        let fid = parentsMap[p.PersonID] ? parentsMap[p.PersonID].fid : null;
+        let mid = parentsMap[p.PersonID] ? parentsMap[p.PersonID].mid : null;
+        if (mid && nodeMapRaw[mid]) motherName = nodeMapRaw[mid].FirstName_AR;
+
+        baseNodes[p.PersonID] = {
+            id: p.PersonID,
+            name: p.FirstName_AR,
+            title: p.FullName_AR,
+            motherTxt: "الأم: " + motherName, // إضافة اسم الأم
+            gender: p.Gender === 'انثى' ? 'female' : 'male',
+            pids: [],
+            fid: fid,
+            mid: mid,
+            pointer: "",
+            realId: p.PersonID,
+            targetVirtualId: null
+        };
+    });
+
+    // معالجة خطأ اللوب المغلق وزواج الأقارب عبر النود العائم (Virtual Nodes/Pointers)
+    marriages.forEach(m => {
+        const spouse1 = baseNodes[m.p1];
+        const spouse2 = baseNodes[m.p2];
+
+        if (!spouse1 || !spouse2) return;
+
+        const s1HasParents = spouse1.fid || spouse1.mid;
+        const s2HasParents = spouse2.fid || spouse2.mid;
+
+        // إذا كان كلا الزوجين يمتلكان آباء (مثل زواج أبناء العمومة)، نستخدم النود العائم لكسر اللوب المغلق
+        if (s1HasParents && s2HasParents) {
+            let anchor = spouse1; 
+            let floating = spouse2; 
+            
+            if (spouse2.gender === 'male' && spouse1.gender === 'female') {
+                anchor = spouse2;
+                floating = spouse1;
+            }
+
+            const virtualId = "v_" + floating.id + "_m_" + anchor.id; 
+
+            const virtualNode = {
+                id: virtualId,
+                name: floating.name + " (زوجة/زوج)", 
+                title: floating.title,
+                motherTxt: floating.motherTxt,
+                gender: floating.gender,
+                pids: [anchor.id],
+                fid: null, 
+                mid: null,
+                pointer: "show", 
+                realId: floating.id, 
+                targetVirtualId: floating.id 
+            };
+
+            anchor.pids.push(virtualId);
+            floating.pointer = "show";
+            floating.targetVirtualId = anchor.id; 
+
+            Object.values(baseNodes).forEach(child => {
+                if ((child.fid == anchor.id && child.mid == floating.id) || 
+                    (child.mid == anchor.id && child.fid == floating.id)) {
+                    
+                    if (child.fid == floating.id) child.fid = virtualId;
+                    if (child.mid == floating.id) child.mid = virtualId;
+                }
+            });
+
+            baseNodes[virtualId] = virtualNode;
+        } else {
+            spouse1.pids.push(spouse2.id);
+            spouse2.pids.push(spouse1.id);
+        }
+    });
+
+    const nodesList = Object.values(baseNodes);
+
+    familyChart = new FamilyTree(document.getElementById("tree"), {
+        template: "hugo",
+        editForm: false,
+        nodes: nodesList,
+        enableSearch: true,
+        scaleInitial: FamilyTree.match.boundary,
+        expandAll: true,
+        multiline: true,
+        layout: FamilyTree[currentLayout], // السماح بتغيير العرض (مختلط، عمودي)
+        
+        // إبقاء النقاط الثلاثة للتصدير وإضافة إظهار الفرع أو إظهار الكل
+        nodeMenu: {
+            isolate: {
+                text: "إظهار هذا الفرع فقط",
+                onClick: function(id) {
+                    familyChart.config.roots = [id];
+                    familyChart.draw();
+                }
+            },
+            showAll: {
+                text: "إظهار الشجرة كاملة",
+                onClick: function(id) {
+                    familyChart.config.roots = null;
+                    familyChart.draw();
+                }
+            },
+            pdf: { text: "تصدير الفرع كـ PDF" },
+            png: { text: "تصدير الفرع كصورة" }
+        },
+        nodeBinding: {
+            field_0: "name",
+            field_1: "title",
+            field_2: "motherTxt",
+            pointer: "pointer",
+            targetVirtualId: "targetVirtualId"
+        }
+    });
+
+
+
+ 
+    // إظهار المعلومات عند النقر وسحب بيانات الشخص المحددة لخانات الإدارة
+    familyChart.on('click', function (sender, args) {
+        if (args.target && (args.target.tagName === 'circle' || (args.target.tagName === 'text' && args.target.innerHTML === '🔗'))) {
+            if (args.node.targetVirtualId) {
+                familyChart.center(args.node.targetVirtualId, { ripple: true, zoom: true });
+            }
+            return false; 
+        }
+
+        let nodeIdStr = String(args.node.id);
+        let realId = nodeIdStr.startsWith('v_') ? nodeIdStr.split('_')[1] : nodeIdStr;
+
+        const p = allPersons.find(x => x.PersonID == realId);
+        if (!p) return;
+
+        const family = allFamilies.find(f => f.FamilyID == p.FamilyID);
+        const fNameAr = family ? (getFieldValue(family, ['familyname_ar', 'name_ar']) || family.FamilyName_AR) : 'مجهولة';
+
+        document.getElementById('personId').value = p.PersonID;
+        document.getElementById('firstName').value = p.FirstName_AR || '';
+        document.getElementById('fullName').value = p.FullName_AR || '';
+        document.getElementById('gender').value = p.Gender || '';
+        document.getElementById('familyId').value = fNameAr === 'مجهولة' ? "" : fNameAr;
+        
+        const fRel = rData.find(r => r.PersonID_2 == p.PersonID && r.RelationType === 'اب');
+        const f = fRel ? allPersons.find(x => x.PersonID == fRel.PersonID_1) : null;
+        document.getElementById('fatherId').value = f ? f.FullName_AR : "";
+        
+        const mRel = rData.find(r => r.PersonID_2 == p.PersonID && r.RelationType === 'ام');
+        const m = mRel ? allPersons.find(x => x.PersonID == mRel.PersonID_1) : null;
+        document.getElementById('motherId').value = m ? m.FullName_AR : "";
+        
+        const sRel = rData.find(r => r.RelationType === 'زوج' && (r.PersonID_1 == p.PersonID || r.PersonID_2 == p.PersonID));
+        const sId = sRel ? (sRel.PersonID_1 == p.PersonID ? sRel.PersonID_2 : sRel.PersonID_1) : null;
+        const s = allPersons.find(x => x.PersonID == sId);
+        document.getElementById('spouseId').value = s ? s.FullName_AR : "";
+
+        // عرض الشاشة المنبثقة بمعلومات النود وعرض العائلة بجانب الجنس
+        document.getElementById('infoContent').innerHTML = `
+            <b>الاسم:</b> ${p.FullName_AR || 'غير محدد'}<br>
+            <b>الأب:</b> ${f ? f.FullName_AR : 'مجهول'}<br>
+            <b>الأم:</b> ${m ? m.FullName_AR : 'مجهولة'}<br>
+            <b>الزوج/الزوجة:</b> ${s ? s.FullName_AR : 'غير متزوج/ة'}<br>
+            <b>الجنس:</b> ${p.Gender || 'غير محدد'} - <b>العائلة:</b> ${fNameAr}
+        `;
+        document.getElementById('infoPopup').style.display = 'block';
+    });
+}
+
+// تجهيز الحقول لإضافة شخص جديد أو لنسخ السجل (للإخوة)
+function prepareNew(isClone) {
+    if(isClone) {
+        document.getElementById('personId').value = "";
+        document.getElementById('firstName').value = "";
+        document.getElementById('spouseId').value = "";
+        document.getElementById('gender').value = ""; // مسح الجنس لاحتمالية اختلافه
+        updateFullName(); 
+        alert("تم نسخ السجل، يرجى كتابة الاسم الأول وتعديل ما يلزم وحفظ البيانات.");
+    } else {
+        document.getElementById('personId').value = "";
+        document.getElementById('firstName').value = "";
+        document.getElementById('fullName').value = "";
+        document.getElementById('gender').value = "";
+        document.getElementById('familyId').value = "";
+        document.getElementById('fatherId').value = "";
+        document.getElementById('motherId').value = "";
+        document.getElementById('spouseId').value = "";
+        alert("تم إفراغ جميع الحقول. يمكنك الآن إدخال بيانات الشخص الجديد.");
+    }
+    document.getElementById('firstName').focus();
+}
+
+// دالة حفظ البيانات (شاملة الإضافة والتعديل ومنع المحارم وتكرار السجل)
+// دالة حفظ البيانات (شاملة الإضافة والتعديل ومنع المحارم وتكرار السجل)
+async function handleSave() {
+    const id = document.getElementById('personId').value;
+    const fName = document.getElementById('firstName').value.trim();
+    const fullN = document.getElementById('fullName').value.trim();
+    const gen = document.getElementById('gender').value;
+    
+    const famId = getIdFromList('familyId', 'familyList');
+    const fid = getIdFromList('fatherId', 'fatherList');
+    const mid = document.getElementById('motherId').value ? getIdFromList('motherId', 'motherList') : null;
+    const sid = document.getElementById('spouseId').value ? getIdFromList('spouseId', 'spouseList') : null;
+
+    if (!fName || !gen) return alert("الاسم والجنس مطلوبان لحفظ البيانات.");
+
+    // التحقق المنطقي ومنع زواج المحارم
+    if (sid) {
+        const getRelatives = (targetId, type, depth = 0) => {
+            if (depth > 3) return []; 
+            let found = allRelationships.filter(r => 
+                (type === 'parents' && r.PersonID_2 == targetId && (r.RelationType === 'اب' || r.RelationType === 'ام')) ||
+                (type === 'children' && r.PersonID_1 == targetId && (r.RelationType === 'اب' || r.RelationType === 'ام'))
+            ).map(r => type === 'parents' ? r.PersonID_1 : r.PersonID_2);
+            
+            let nested = [];
+            found.forEach(fId => nested = nested.concat(getRelatives(fId, type, depth + 1)));
+            return [...new Set(found.concat(nested))];
+        };
+
+        const myParents = getRelatives(id, 'parents');
+        const myChildren = getRelatives(id, 'children');
+        const spouseParents = getRelatives(sid, 'parents');
+
+        // منع الزواج من الأصول (الآباء/الأجداد) والفروع (الأبناء/الأحفاد)
+        if (myParents.includes(sid) || myChildren.includes(sid)) {
+            return alert("خطأ منطقي: لا يمكن الزواج من الأصول (الآباء/الأجداد) أو الفروع (الأبناء/الأحفاد)!");
+        }
+
+        // منع زواج الإخوة
+        if (fid || mid) {
+            const isBrotherSister = allRelationships.some(r => 
+                (r.PersonID_2 == sid) && 
+                ((fid && r.PersonID_1 == fid && r.RelationType === 'اب') || 
+                 (mid && r.PersonID_1 == mid && r.RelationType === 'ام'))
+            );
+            if (isBrotherSister) return alert("خطأ منطقي: لا يمكن الزواج من الأخ أو الأخت!");
+        }
+
+        const mySiblings = allPersons.filter(p => {
+            const pRels = allRelationships.filter(r => r.PersonID_2 == p.PersonID);
+            const pF = pRels.find(r => r.RelationType === 'اب')?.PersonID_1;
+            const pM = pRels.find(r => r.RelationType === 'ام')?.PersonID_1;
+            return p.PersonID != id && ((fid && pF == fid) || (mid && pM == mid));
+        }).map(p => p.PersonID);
+
+        // منع زواج أبناء الإخوة والأخوات
+        if (spouseParents.some(spId => mySiblings.includes(spId))) {
+            return alert("خطأ منطقي: لا يمكن الزواج من أبناء الإخوة أو الأخوات!");
+        }
+    }
+
+    // منع تكرار نفس الشخص لنفس الأب والأم عند الإضافة الجديدة
+    if (!id) { 
+        const isDuplicate = allPersons.some(p => {
+            const pRels = allRelationships.filter(r => r.PersonID_2 == p.PersonID);
+            const pFid = pRels.find(r => r.RelationType === 'اب')?.PersonID_1;
+            const pMid = pRels.find(r => r.RelationType === 'ام')?.PersonID_1;
+            return p.FirstName_AR === fName && pFid == fid && pMid == mid;
+        });
+
+        if (isDuplicate) {
+            return alert(`خطأ: الشخص (${fName}) مسجل مسبقاً لنفس الأب والأم. لا يمكن تكرار السجل.`);
+        }
+    }
+
+    try {
+        let currentId = id;
+        const isEdit = !!id;
+        
+        // حفظ السجل
+        if (!isEdit) {
+            const { data, error } = await _supabase.from('Persons').insert([{ 
+                FirstName_AR: fName, FullName_AR: fullN, Gender: gen, FamilyID: famId 
+            }]).select();
+            if (error) throw error;
+            currentId = data[0].PersonID;
+        } else {
+            const { error } = await _supabase.from('Persons').update({ 
+                FirstName_AR: fName, FullName_AR: fullN, Gender: gen, FamilyID: famId 
+            }).eq('PersonID', id);
+            if (error) throw error;
+            // حذف العلاقات السابقة لإعادة بنائها
+            await _supabase.from('Relationships').delete().or(`PersonID_1.eq.${id},PersonID_2.eq.${id}`);
+        }
+
+        // إضافة العلاقات
+        const rels = [];
+        if (fid) rels.push({ PersonID_1: fid, PersonID_2: currentId, RelationType: 'اب' });
+        if (mid) rels.push({ PersonID_1: mid, PersonID_2: currentId, RelationType: 'ام' });
+        if (sid) {
+            rels.push({ PersonID_1: currentId, PersonID_2: sid, RelationType: 'زوج' });
+            rels.push({ PersonID_1: sid, PersonID_2: currentId, RelationType: 'زوج' });
+        }
+        if (rels.length > 0) await _supabase.from('Relationships').insert(rels);
+
+        const fatherName = document.getElementById('fatherId').value || "غير معروف";
+        const motherName = document.getElementById('motherId').value || "غير معروف";
+        const wifeName = document.getElementById('spouseId').value || "غير معروف";
+        
+        // رسالة النجاح
+        const actionWord = isEdit ? 'تعديل' : 'اضافة';
+        let successMsg = `لقد تم ${actionWord} ${fName}`;
+        if (fatherName !== 'غير معروف') successMsg += ` ابن ${fatherName}`;
+        if (motherName !== 'غير معروف') successMsg += ` ابن ${motherName}`;
+        if (wifeName !== 'غير معروف') successMsg += ` و زوجته/زوجها ${wifeName}`;
+        
+        alert(successMsg);
+
+        // تحميل البيانات الجديدة ورسم الشجرة
+        await loadAll(); 
+
+        // === الكود الخاص بك لعمل الفوكس بعد التحميل ===
+        setTimeout(() => {
+            if (familyChart) {
+                const nodeExists = familyChart.getNode(currentId);
+                if (nodeExists) {
+                    familyChart.center(currentId, { 
+                        ripple: true, 
+                        vertical: true, 
+                        horizontal: true 
+                    });
+                }
+            }
+        }, 800); // 800 ملي ثانية لضمان اكتمال رسم الشجرة
+
+    } catch (e) { 
+        alert("خطأ أثناء الحفظ: " + e.message); 
+    }
+}
+
+
+// دالة الحذف وتأكيد الحذف
+async function handleDelete() {
+    const id = document.getElementById('personId').value;
+    const name = document.getElementById('fullName').value;
+    if (!id) return alert("الرجاء اختيار شخص من الشجرة أولاً لتتمكن من حذفه.");
+    
+    // مسج الحذف المطلوبة
+    if (confirm(`هل انت متأكد من انك تريد حذف "${name}" من شجرة العائلة نهائيا - مع العلم انه بامكانك تعديل بيانات الشخص و تغير والدية وزوجه`)) {
+        await _supabase.from('Persons').delete().eq('PersonID', id);
+        await _supabase.from('Relationships').delete().or(`PersonID_1.eq.${id},PersonID_2.eq.${id}`);
+        alert(`تم حذف "${name}" وجميع علاقاته بنجاح ✅`);
+        loadAll();
+    }
+}
+
+// تغيير شكل العرض (طولي / عرضي)
+function toggleLayout() {
+    if (!familyChart) return;
+    currentLayout = (currentLayout === "mixed") ? "tree" : "mixed";
+    familyChart.config.layout = FamilyTree[currentLayout];
+    familyChart.draw();
+}
+
+window.onload = loadAll;
+</script>
+</body>
+</html>
